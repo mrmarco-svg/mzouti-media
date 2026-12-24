@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <title>MZOUTI Media — Plateforme média</title>
+  <style>
+    :root{color-scheme:dark;--bg:#080d18;--panel:#101a2b;--line:#24334a;--text:#edf4ff;--muted:#9aabc2;--blue:#2784ff;--red:#ff354d}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0,#122b50 0,transparent 36%),var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+    main{width:min(760px,calc(100% - 28px));margin:0 auto;padding:38px 0 60px}.brand{display:flex;align-items:center;gap:12px;margin-bottom:28px}.mark{width:44px;height:44px;border:1px solid #397bd0;border-radius:13px;display:grid;place-items:center;color:#66aaff;font-weight:900;font-size:20px;background:#102542}.eyebrow{font-size:11px;letter-spacing:.18em;color:#75aefb;font-weight:800}.brand h1{font-size:20px;margin:0}.brand p{margin:0;color:var(--muted);font-size:12px}
+    .hero{margin:22px 0 20px}.hero h2{font-size:clamp(27px,6vw,40px);line-height:1.12;margin:0 0 12px;letter-spacing:-.04em}.hero p{color:var(--muted);margin:0;max-width:620px}.panel{background:linear-gradient(150deg,#132039,#0d1625);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 20px 70px #0005}.label{display:block;font-size:13px;font-weight:700;margin-bottom:9px}.inputrow{display:flex;gap:9px}.inputrow input{min-width:0;flex:1;background:#080f1c;border:1px solid #30445f;border-radius:11px;padding:14px;color:var(--text);font:inherit;outline:none}.inputrow input:focus{border-color:var(--blue)}button{border:0;border-radius:11px;background:var(--blue);color:white;font:700 14px system-ui;padding:0 19px;cursor:pointer}button:disabled{opacity:.6;cursor:wait}.hint{color:var(--muted);font-size:12px;margin:10px 0 0}.notice{margin-top:16px;padding:12px 14px;border-radius:11px;background:#1b2638;border:1px solid #35445a;color:#c6d5e9;font-size:12px}.result{display:none;margin-top:18px}.video{display:grid;grid-template-columns:180px 1fr;gap:16px;align-items:start}.thumb{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#05080d}.result h3{font-size:18px;line-height:1.3;margin:0 0 7px}.meta{font-size:12px;color:var(--muted);margin:0 0 12px}.actions{display:flex;gap:10px;flex-wrap:wrap}.actions a{display:inline-block;color:#8fc1ff;text-decoration:none;border:1px solid #31517a;padding:8px 11px;border-radius:9px;font-size:12px}.error{display:none;color:#ffb6bd;background:#321923;border:1px solid #713342;border-radius:10px;padding:12px;margin-top:14px}.status{font-size:11px;color:#8ed9b0;margin-top:20px}.footer{color:#70839d;font-size:11px;margin-top:26px;text-align:center}
+    @media(max-width:560px){.panel{padding:16px}.inputrow{flex-direction:column}.inputrow button{padding:13px}.video{grid-template-columns:1fr}.thumb{max-height:220px}}
+  </style>
+</head>
+<body><main>
+  <header class="brand"><div class="mark">MZ</div><div><div class="eyebrow">MZOUTI ECOSYSTEM</div><h1>MZOUTI Media</h1><p>Plateforme média multi-services · Phase 1 : YouTube</p></div></header>
+  <section class="hero"><h2>Une plateforme média.<br>Des intégrations progressives.</h2><p>MZOUTI Media est conçu pour accueillir plusieurs plateformes. Nous commençons par YouTube afin de valider le socle technique avant d’activer les intégrations suivantes.</p></section>
+  <section class="panel">
+    <label class="label" for="videoUrl">Lien de la vidéo YouTube (intégration active)</label>
+    <div class="inputrow"><input id="videoUrl" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="url"><button id="checkBtn">Analyser</button></div>
+    <p class="hint">Formats acceptés : youtube.com/watch, youtu.be, /shorts, /live et /embed.</p>
+    <div class="notice">Cette version teste les métadonnées et le lecteur officiel. Elle ne télécharge pas les vidéos YouTube : l’API officielle ne donne pas cette autorisation générale.</div>
+    <div id="error" class="error" role="alert"></div>
+    <div id="result" class="result"><div class="video"><img id="thumb" class="thumb" alt="Miniature YouTube"><div><h3 id="title"></h3><p id="meta" class="meta"></p><div class="actions"><a id="watch" target="_blank" rel="noopener noreferrer">Ouvrir sur YouTube</a><a id="embed" target="_blank" rel="noopener noreferrer">Ouvrir le lecteur</a></div><p id="capability" class="hint"></p></div></div></div>
+    <div class="status">● MZOUTI Media en ligne · YouTube actif · autres intégrations à venir</div>
+  </section>
+  <p class="footer">MZOUTI Media · Version 0.2.1 · YouTube est la première intégration</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);const btn=$('checkBtn');
+btn.addEventListener('click',async()=>{const url=$('videoUrl').value.trim();$('error').style.display='none';$('result').style.display='none';if(!url){$('error').textContent='Colle d’abord un lien YouTube.';$('error').style.display='block';return}btn.disabled=true;btn.textContent='Analyse…';try{const response=await fetch(`/api/v1/youtube/video?url=${encodeURIComponent(url)}`);const body=await response.json();if(!response.ok||!body.success)throw new Error(body?.error?.message||'Une erreur est survenue.');const v=body.data;$('title').textContent=v.title||'Titre indisponible';$('meta').textContent=[v.channel_title,v.duration,v.privacy_status].filter(Boolean).join(' · ');$('thumb').src=v.thumbnail_url||'';$('watch').href=v.watch_url;$('embed').href=v.embed_url;$('capability').textContent=v.capabilities.official_embed?'Lecteur officiel autorisé selon les informations disponibles.':'Le lecteur intégré peut être désactivé pour cette vidéo.';$('result').style.display='block'}catch(e){$('error').textContent=e.message;$('error').style.display='block'}finally{btn.disabled=false;btn.textContent='Analyser'}});
+$('videoUrl').addEventListener('keydown',e=>{if(e.key==='Enter')btn.click()});
+</script></body></html>

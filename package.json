@@ -1,0 +1,21 @@
+{
+  "name": "mzouti-media",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "MZOUTI Media — service média multi-plateformes, intégration YouTube en première phase",
+  "packageManager": "npm@12.2.3",
+  "allowScripts": {},
+  "engines": { "node": ">=26.0.0" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "check": "node --check src/server.js && node --test"
+  },
+  "dependencies": {
+    "@fastify/helmet": "13.0.2",
+    "@fastify/rate-limit": "10.3.0",
+    "fastify": "5.6.2"
+  }
+}
