@@ -1,9 +1,9 @@
 {
   "name": "mzouti-media",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "MZOUTI Media — service média multi-plateformes, intégration YouTube en première phase",
+  "description": "MZOUTI Media — backend média interne (MARCO-XMD1 uniquement), moteur YouTube yt-dlp/FFmpeg",
   "packageManager": "npm@12.2.3",
   "allowScripts": {},
   "engines": { "node": ">=26.0.0" },
@@ -11,7 +11,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test",
-    "check": "node --check src/server.js && node --test"
+    "check": "node --check src/server.js && node --check src/download.js && node --check src/auth.js && node --check src/youtube.js && node --test",
+    "media:check": "yt-dlp --version && ffmpeg -version | head -1 && python3 --version"
   },
   "dependencies": {
     "@fastify/helmet": "13.0.2",

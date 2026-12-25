@@ -19,6 +19,9 @@ export function extractYouTubeVideoId(input) {
   if (!['https:', 'http:'].includes(url.protocol)) {
     throw new YouTubeInputError('Le protocole de cette URL n’est pas accepté.');
   }
+  if (url.username || url.password) {
+    throw new YouTubeInputError('Les identifiants intégrés à l’URL ne sont pas acceptés.');
+  }
   if (!YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) {
     throw new YouTubeInputError('Cette URL ne provient pas de YouTube.');
   }
@@ -122,8 +125,9 @@ export async function getYouTubeVideo(input, apiKey, fetchImpl = fetch) {
     capabilities: {
       metadata: true,
       official_embed: Boolean(status.embeddable),
-      download: false,
-      reason: 'YouTube Data API ne fournit pas de téléchargement général des contenus audiovisuels.'
+      download: true,
+      download_access: 'internal-authenticated',
+      reason: 'Téléchargement réservé au backend interne via POST /internal/v1/youtube/download (Bearer MEDIA_INTERNAL_API_KEY, droits confirmés). Aucun accès public direct.'
     }
   };
 }
