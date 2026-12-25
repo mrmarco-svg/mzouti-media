@@ -14,16 +14,18 @@ test('extracts video ID from supported YouTube URL formats', () => {
   ]) assert.equal(extractYouTubeVideoId(url), ID);
 });
 
-test('rejects foreign hosts and malformed video IDs', () => {
+test('rejects foreign hosts, malformed IDs and embedded credentials', () => {
   assert.throws(() => extractYouTubeVideoId('https://evil.example/watch?v=' + ID), YouTubeInputError);
   assert.throws(() => extractYouTubeVideoId('https://youtube.com/watch?v=bad'), YouTubeInputError);
+  assert.throws(() => extractYouTubeVideoId(`https://user:pass@youtube.com/watch?v=${ID}`), YouTubeInputError);
+  assert.throws(() => extractYouTubeVideoId('javascript:alert(1)'), YouTubeInputError);
 });
 
 test('does not call YouTube without a configured API key', async () => {
   await assert.rejects(() => getYouTubeVideo(`https://youtu.be/${ID}`, ''), error => error instanceof YouTubeApiError && error.statusCode === 503);
 });
 
-test('returns normalized metadata and never offers video download', async () => {
+test('returns normalized metadata and declares internal-only download', async () => {
   const fakeFetch = async (url) => {
     assert.equal(new URL(url).searchParams.get('id'), ID);
     return new Response(JSON.stringify({ items: [{
@@ -35,10 +37,10 @@ test('returns normalized metadata and never offers video download', async () => 
   const data = await getYouTubeVideo(`https://youtu.be/${ID}`, 'test-key', fakeFetch);
   assert.equal(data.video_id, ID);
   assert.equal(data.title, 'Demo');
-  assert.equal(data.capabilities.download, false);
+  assert.equal(data.capabilities.download, true);
+  assert.equal(data.capabilities.download_access, 'internal-authenticated');
   assert.equal(data.capabilities.official_embed, true);
 });
-
 
 test('keeps MZOUTI Media multi-platform with YouTube as the first active integration', async () => {
   const { platforms } = await import('../src/platforms.js');
@@ -46,4 +48,5 @@ test('keeps MZOUTI Media multi-platform with YouTube as the first active integra
   assert.deepEqual(active.map(platform => platform.id), ['youtube']);
   assert.ok(platforms.some(platform => platform.id === 'tiktok' && platform.status === 'planned' && !platform.enabled));
   assert.ok(platforms.some(platform => platform.id === 'instagram' && platform.status === 'planned' && !platform.enabled));
+  assert.ok(platforms.find(p => p.id === 'youtube').capabilities.includes('media-download-internal'));
 });
