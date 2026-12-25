@@ -81,7 +81,7 @@ function runProcess(command, args, { timeoutMs, cwd, env }) {
     };
     child.stdout.on('data', (chunk) => collect('stdout', chunk));
     child.stderr.on('data', (chunk) => collect('stderr', chunk));
-    child.on('error', (error) => {
+    child.on('error', () => {
       clearTimeout(timer);
       reject(new MediaProcessError(`Processus "${command}" introuvable ou non exécutable.`, 503, 'PROCESS_UNAVAILABLE'));
     });
@@ -146,10 +146,22 @@ export function createDownloadEngine(options = {}) {
       throw new MediaProcessError('Trop de téléchargements simultanés.', 429, 'TOO_MANY_CONCURRENT_DOWNLOADS');
     }
     active += 1;
-    const dir = await mkdtemp(path.join(config.tmpRoot, 'mzouti-media-'));
+    let dir;
+    let released = false;
+    const releaseSlot = () => {
+      if (released) return;
+      released = true;
+      active = Math.max(0, active - 1);
+    };
+
     try {
+      // mkdtemp est volontairement dans le try : toute erreur libère le slot.
+      dir = await mkdtemp(path.join(config.tmpRoot, 'mzouti-media-'));
       const outputTemplate = path.join(dir, 'media.%(ext)s');
-      const common = ['--no-playlist', '--no-warnings', '--no-cookies', '--restrict-filenames'];
+      const common = [
+        '--no-playlist', '--no-warnings', '--no-cookies', '--restrict-filenames',
+        '--max-filesize', String(config.maxBytes)
+      ];
       let args;
       if (format === 'mp3') {
         args = [
@@ -182,6 +194,8 @@ export function createDownloadEngine(options = {}) {
       if (!chosen) {
         throw new MediaProcessError('Aucun fichier média produit par yt-dlp/FFmpeg.');
       }
+      // Contrôle final indispensable : --max-filesize est une limite préventive yt-dlp,
+      // pas une garantie absolue pour les flux fragmentés ou dont la taille est inconnue.
       if (chosen.size > config.maxBytes) {
         throw new MediaProcessError('Le fichier dépasse la taille maximale autorisée.', 413, 'MEDIA_TOO_LARGE');
       }
@@ -193,13 +207,18 @@ export function createDownloadEngine(options = {}) {
         filename: safeFilename(videoId, format),
         mimeType: MIME_TYPES[format],
         size: chosen.size,
-        cleanup: async () => { await rm(dir, { recursive: true, force: true }).catch(() => {}); }
+        cleanup: async () => {
+          try {
+            if (dir) await rm(dir, { recursive: true, force: true });
+          } finally {
+            releaseSlot();
+          }
+        }
       };
     } catch (error) {
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+      releaseSlot();
       throw error;
-    } finally {
-      active -= 1;
     }
   }
 

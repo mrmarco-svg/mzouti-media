@@ -2,14 +2,11 @@ import Fastify from 'fastify';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { createReadStream } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platforms } from './platforms.js';
 import { requireInternalAuth } from './auth.js';
 import { createDownloadEngine, MediaInputError, MediaProcessError } from './download.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const config = {
   port: Number(process.env.PORT || 8080),
@@ -38,25 +35,15 @@ export function buildServer(options = {}) {
   app.register(helmet, { contentSecurityPolicy: false });
   app.register(rateLimit, { max: config.rateLimitMax, timeWindow: config.rateLimitWindow });
 
-  // Public health check only (Railway / monitors). No media route is public.
+  // Seul endpoint public : health check Railway / monitoring.
   app.get('/health', async () => ({
     success: true,
     service: 'mzouti-media',
     status: 'alive',
-    version: '0.3.0',
+    version: '0.3.1',
     mode: 'internal-backend',
     active_platforms: platforms.filter((platform) => platform.enabled).map((platform) => platform.id)
   }));
-
-  app.get('/', async (_request, reply) => {
-    const html = await readFile(path.join(__dirname, '../public/index.html'), 'utf8');
-    return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').send(html);
-  });
-
-  app.get('/manus-routes.json', async (_request, reply) => {
-    const manifest = await readFile(path.join(__dirname, '../public/manus-routes.json'), 'utf8');
-    return reply.type('application/json; charset=utf-8').header('Cache-Control', 'no-store').send(manifest);
-  });
 
   const authGuard = requireInternalAuth(internalApiKey);
 
@@ -107,7 +94,7 @@ export function buildServer(options = {}) {
       .send(stream);
   });
 
-  // Former public media endpoints stay closed (backend interne uniquement).
+  // Les anciennes routes publiques restent fermées.
   const closedHandler = async (_request, reply) =>
     reply.code(404).send({ success: false, error: { code: 'NOT_FOUND', message: 'Route introuvable.' } });
   app.get('/api/v1/platforms', closedHandler);

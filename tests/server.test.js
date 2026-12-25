@@ -107,11 +107,13 @@ test('invalid YouTube URL is rejected by the real engine validation', async (t) 
   assert.equal(JSON.parse(res.body).error.code, 'INVALID_YOUTUBE_URL');
 });
 
-test('manifest is still served for Manus preview', async (t) => {
+test('public pages are removed: only /health is public (patch 0.3.1)', async (t) => {
   const app = buildServer({ internalApiKey: SECRET, downloadEngine: fakeEngine() });
   t.after(() => app.close());
-  const res = await app.inject({ method: 'GET', url: '/manus-routes.json' });
-  assert.equal(res.statusCode, 200);
+  const manifest = await app.inject({ method: 'GET', url: '/manus-routes.json' });
+  assert.equal(manifest.statusCode, 404);
+  const root = await app.inject({ method: 'GET', url: '/' });
+  assert.equal(root.statusCode, 404);
 });
 
 test('no leftover mzouti-media temp dirs after failed downloads', async (t) => {

@@ -29,7 +29,6 @@ COPY package.json package-lock.json* .npmrc ./
 RUN npm ci --omit=dev --ignore-scripts || npm install --omit=dev --ignore-scripts
 
 COPY src ./src
-COPY public ./public
 COPY README.md ./README.md
 
 RUN useradd --create-home --uid 10001 appuser \
