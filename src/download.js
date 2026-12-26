@@ -76,8 +76,8 @@ function runProcess(command, args, { timeoutMs, cwd, env }) {
 
     const collect = (target, chunk) => {
       const text = chunk.toString('utf8');
-      if (target === 'stdout' && stdout.length < 8192) stdout += text;
-      if (target === 'stderr' && stderr.length < 16384) stderr += text;
+      if (target === 'stdout' && stdout.length < 262144) stdout += text;
+      if (target === 'stderr' && stderr.length < 65536) stderr += text;
     };
     child.stdout.on('data', (chunk) => collect('stdout', chunk));
     child.stderr.on('data', (chunk) => collect('stderr', chunk));
@@ -92,6 +92,8 @@ function runProcess(command, args, { timeoutMs, cwd, env }) {
         return;
       }
       if (code !== 0) {
+        // Journalisation structurée de la cause (aucun secret : ni clé, ni cookies).
+        console.error(JSON.stringify({ level: 'error', msg: 'media_process_failed', command, code, stderrTail: stderr.slice(-1200) }));
         reject(new MediaProcessError('yt-dlp/FFmpeg a échoué sur ce média.', 502, 'MEDIA_PROCESS_FAILED'));
         return;
       }
@@ -118,13 +120,17 @@ export function createDownloadEngine(options = {}) {
     try {
       const args = [
         '--no-playlist', '--no-warnings', '--no-cookies', '--skip-download',
+        '--extractor-args', 'youtube:player_client=web', '--js-runtimes', 'node',
         '--dump-single-json', '--match-filter', `duration <= ${config.maxDurationSeconds}`,
         '--', url
       ];
       const { stdout } = await runProcess(config.ytDlpBin, args, { timeoutMs: config.timeoutMs, cwd: dir });
       let info;
       try { info = JSON.parse(stdout); }
-      catch { throw new MediaProcessError('Réponse yt-dlp illisible.'); }
+      catch {
+        console.error(JSON.stringify({ level: 'error', msg: 'ytdlp_info_unparseable', stdoutHead: stdout.slice(0, 400) }));
+        throw new MediaProcessError('Réponse yt-dlp illisible.');
+      }
       return {
         platform: 'youtube',
         video_id: info.id ?? videoId,
@@ -160,6 +166,7 @@ export function createDownloadEngine(options = {}) {
       const outputTemplate = path.join(dir, 'media.%(ext)s');
       const common = [
         '--no-playlist', '--no-warnings', '--no-cookies', '--restrict-filenames',
+        '--extractor-args', 'youtube:player_client=web', '--js-runtimes', 'node',
         '--max-filesize', String(config.maxBytes)
       ];
       let args;
