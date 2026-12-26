@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { extractYouTubeVideoId, YouTubeInputError } from './youtube.js';
@@ -103,9 +104,18 @@ function runProcess(command, args, { timeoutMs, cwd, env }) {
 }
 
 export function createDownloadEngine(options = {}) {
+  // yt-dlp exige un chemin (fichier ou répertoire) pour --ffmpeg-location :
+  // un simple nom comme « ffmpeg » n'est pas résolu via le PATH et provoque
+  // « ffmpeg not found » en post-traitement. On résout le chemin absolu.
+  function resolveFfmpeg(bin) {
+    if (path.isAbsolute(bin) || bin.includes(path.sep)) return bin;
+    try { return execFileSync('which', [bin], { encoding: 'utf8' }).trim() || bin; }
+    catch { return bin; }
+  }
+  const ffmpegPath = resolveFfmpeg(options.ffmpegBin ?? process.env.FFMPEG_BIN ?? 'ffmpeg');
   const config = {
     ytDlpBin: options.ytDlpBin ?? process.env.YT_DLP_BIN ?? 'yt-dlp',
-    ffmpegBin: options.ffmpegBin ?? process.env.FFMPEG_BIN ?? 'ffmpeg',
+    ffmpegBin: ffmpegPath,
     timeoutMs: options.timeoutMs ?? Number(process.env.MEDIA_TIMEOUT_MS || 120000),
     maxBytes: options.maxBytes ?? Number(process.env.MEDIA_MAX_BYTES || 200 * 1024 * 1024),
     maxConcurrency: options.maxConcurrency ?? Number(process.env.MEDIA_MAX_CONCURRENCY || 2),
@@ -114,21 +124,61 @@ export function createDownloadEngine(options = {}) {
   };
   let active = 0;
 
+  // Clients lecteur essayés dans l'ordre. Le client « web » est volontairement
+  // absent : sur les IP de datacenter, YouTube ne renvoie alors aucun format
+  // (« Requested format is not available »). Le client par défaut suffit dans
+  // la plupart des cas ; « android » et « tv_embedded » servent de repli.
+  const PLAYER_CLIENTS = [null, 'android', 'tv_embedded'];
+
+  function clientArgs(client) {
+    return client ? ['--extractor-args', `youtube:player_client=${client}`] : [];
+  }
+
+  async function runWithFallback(buildArgs, timeoutMs, cwd) {
+    let lastError;
+    for (const client of PLAYER_CLIENTS) {
+      try {
+        return await runProcess(config.ytDlpBin, buildArgs(client), { timeoutMs, cwd });
+      } catch (error) {
+        lastError = error;
+        // Seuls les échecs de traitement méritent un autre client lecteur.
+        if (!(error instanceof MediaProcessError) || error.code !== 'MEDIA_PROCESS_FAILED') throw error;
+      }
+    }
+    throw lastError;
+  }
+
   async function getInfo(inputUrl) {
     const { url, videoId } = validateInfoUrl(inputUrl);
     const dir = await mkdtemp(path.join(config.tmpRoot, 'mzouti-info-'));
     try {
-      const args = [
-        '--no-playlist', '--no-warnings', '--no-cookies', '--skip-download',
-        '--extractor-args', 'youtube:player_client=web', '--js-runtimes', 'node',
-        '--dump-single-json', '--match-filter', `duration <= ${config.maxDurationSeconds}`,
-        '--', url
-      ];
-      const { stdout } = await runProcess(config.ytDlpBin, args, { timeoutMs: config.timeoutMs, cwd: dir });
+      // Le JSON complet (formats inclus) dépasse facilement les limites de
+      // collecte stdout : on le fait écrire dans un fichier par yt-dlp puis
+      // on le relit intégralement, sans aucune troncature.
+      // yt-dlp ajoute son suffixe « .info.json » au template de sortie :
+      // le fichier produit est donc retrouvé par scan du répertoire.
+      const infoTemplate = path.join(dir, 'info');
+      await runWithFallback(
+        (client) => [
+          '--no-playlist', '--no-warnings', '--no-cookies', '--skip-download',
+          ...clientArgs(client), '--js-runtimes', 'node',
+          '--write-info-json', '--no-simulate', '-o', infoTemplate,
+          '--match-filter', `duration <= ${config.maxDurationSeconds}`,
+          '--', url
+        ],
+        config.timeoutMs,
+        dir
+      );
       let info;
-      try { info = JSON.parse(stdout); }
+      let infoPath = null;
+      try {
+        const produced = (await readdir(dir)).filter((name) => name.endsWith('.info.json'));
+        infoPath = produced.length ? path.join(dir, produced[0]) : null;
+        if (!infoPath) throw new Error('Fichier info introuvable');
+        info = JSON.parse(await readFile(infoPath, 'utf8'));
+      }
       catch {
-        console.error(JSON.stringify({ level: 'error', msg: 'ytdlp_info_unparseable', stdoutHead: stdout.slice(0, 400) }));
+        console.error(JSON.stringify({ level: 'error', msg: 'ytdlp_info_unparseable', infoPath: infoPath ?? 'absent' }));
         throw new MediaProcessError('Réponse yt-dlp illisible.');
       }
       return {
@@ -166,7 +216,6 @@ export function createDownloadEngine(options = {}) {
       const outputTemplate = path.join(dir, 'media.%(ext)s');
       const common = [
         '--no-playlist', '--no-warnings', '--no-cookies', '--restrict-filenames',
-        '--extractor-args', 'youtube:player_client=web', '--js-runtimes', 'node',
         '--max-filesize', String(config.maxBytes)
       ];
       let args;
@@ -187,7 +236,11 @@ export function createDownloadEngine(options = {}) {
           '-o', outputTemplate, '--', url
         ];
       }
-      await runProcess(config.ytDlpBin, args, { timeoutMs: config.timeoutMs, cwd: dir });
+      await runWithFallback(
+        (client) => [...args.slice(0, 3), ...clientArgs(client), '--js-runtimes', 'node', ...args.slice(3)],
+        config.timeoutMs,
+        dir
+      );
 
       const files = await readdir(dir);
       const expectedExt = format === 'mp3' ? '.mp3' : '.mp4';
