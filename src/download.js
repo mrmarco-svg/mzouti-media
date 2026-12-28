@@ -124,7 +124,8 @@ export function createDownloadEngine(options = {}) {
     // Cookies YouTube optionnels (fichier Netscape exporté d'un compte dédié).
     // Absent par défaut : le PO Token provider bgutil (Dockerfile) suffit
     // dans la plupart des cas. Ne jamais commiter ce fichier.
-    cookiesFile: options.cookiesFile ?? process.env.YOUTUBE_COOKIES_FILE ?? ''
+    cookiesFile: options.cookiesFile ?? process.env.YOUTUBE_COOKIES_FILE ?? '',
+    fetchImpl: options.fetchImpl ?? fetch
   };
   let active = 0;
 
@@ -135,6 +136,8 @@ export function createDownloadEngine(options = {}) {
   const PLAYER_STRATEGIES = [
     'web,android_vr,tv_downgraded',
     'android_vr,tv_downgraded',
+    'web_creator,tv_downgraded,android_vr',
+    'mweb,tv_downgraded,web',
     'tv,web_embedded',
     null
   ];
@@ -179,8 +182,34 @@ export function createDownloadEngine(options = {}) {
     throw lastError;
   }
 
+  // Cache mémoire des infos (10 min) : évite de marteler YouTube avec les
+  // mêmes URLs et stabilise l'analyse quand le bot-check est intermittent.
+  const infoCache = new Map();
+  const INFO_CACHE_TTL_MS = 10 * 60 * 1000;
+
+  // Fallback métadonnées via l'API oEmbed officielle de YouTube : jamais
+  // bloquée par le bot-check, mais ne fournit ni durée ni formats.
+  async function fetchOEmbedInfo(url, videoId) {
+    const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+    const response = await config.fetchImpl(endpoint, { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new MediaProcessError('oEmbed YouTube indisponible.');
+    const payload = await response.json();
+    return {
+      platform: 'youtube',
+      video_id: videoId,
+      title: payload.title ?? null,
+      duration: null,
+      uploader: payload.author_name ?? null,
+      is_live: false,
+      availability: null,
+      webpage_url: url
+    };
+  }
+
   async function getInfo(inputUrl) {
     const { url, videoId } = validateInfoUrl(inputUrl);
+    const cached = infoCache.get(videoId);
+    if (cached && Date.now() - cached.at < INFO_CACHE_TTL_MS) return cached.data;
     const dir = await mkdtemp(path.join(config.tmpRoot, 'mzouti-info-'));
     try {
       // Le JSON complet (formats inclus) dépasse facilement les limites de
@@ -189,39 +218,57 @@ export function createDownloadEngine(options = {}) {
       // yt-dlp ajoute son suffixe « .info.json » au template de sortie :
       // le fichier produit est donc retrouvé par scan du répertoire.
       const infoTemplate = path.join(dir, 'info');
-      await runWithFallback(
-        async (client) => [
-          ...(await baseArgs()), '--skip-download',
-          ...clientArgs(client),
-          '--write-info-json', '--no-simulate', '-o', infoTemplate,
-          '--match-filter', `duration <= ${config.maxDurationSeconds}`,
-          '--', url
-        ],
-        config.timeoutMs,
-        dir
-      );
-      let info;
-      let infoPath = null;
+      let data;
       try {
-        const produced = (await readdir(dir)).filter((name) => name.endsWith('.info.json'));
-        infoPath = produced.length ? path.join(dir, produced[0]) : null;
-        if (!infoPath) throw new Error('Fichier info introuvable');
-        info = JSON.parse(await readFile(infoPath, 'utf8'));
+        await runWithFallback(
+          async (client) => [
+            ...(await baseArgs()), '--skip-download',
+            ...clientArgs(client),
+            '--write-info-json', '--no-simulate', '-o', infoTemplate,
+            '--match-filter', `duration <= ${config.maxDurationSeconds}`,
+            '--', url
+          ],
+          config.timeoutMs,
+          dir
+        );
+        let info;
+        let infoPath = null;
+        try {
+          const produced = (await readdir(dir)).filter((name) => name.endsWith('.info.json'));
+          infoPath = produced.length ? path.join(dir, produced[0]) : null;
+          if (!infoPath) throw new Error('Fichier info introuvable');
+          info = JSON.parse(await readFile(infoPath, 'utf8'));
+        }
+        catch {
+          console.error(JSON.stringify({ level: 'error', msg: 'ytdlp_info_unparseable', infoPath: infoPath ?? 'absent' }));
+          throw new MediaProcessError('Réponse yt-dlp illisible.');
+        }
+        data = {
+          platform: 'youtube',
+          video_id: info.id ?? videoId,
+          title: info.title ?? null,
+          duration: typeof info.duration === 'number' ? info.duration : null,
+          uploader: info.uploader ?? info.channel ?? null,
+          is_live: Boolean(info.is_live),
+          availability: info.availability ?? null,
+          webpage_url: info.webpage_url ?? url
+        };
+      } catch (error) {
+        // yt-dlp bloqué (bot-check) : on sert les métadonnées oEmbed plutôt
+        // qu'une erreur, l'analyse reste possible pour l'utilisateur.
+        if (error instanceof MediaProcessError && error.code === 'MEDIA_PROCESS_FAILED') {
+          try {
+            data = await fetchOEmbedInfo(url, videoId);
+            console.error(JSON.stringify({ level: 'warn', msg: 'ytdlp_info_fallback_oembed', videoId }));
+          } catch {
+            throw error;
+          }
+        } else {
+          throw error;
+        }
       }
-      catch {
-        console.error(JSON.stringify({ level: 'error', msg: 'ytdlp_info_unparseable', infoPath: infoPath ?? 'absent' }));
-        throw new MediaProcessError('Réponse yt-dlp illisible.');
-      }
-      return {
-        platform: 'youtube',
-        video_id: info.id ?? videoId,
-        title: info.title ?? null,
-        duration: typeof info.duration === 'number' ? info.duration : null,
-        uploader: info.uploader ?? info.channel ?? null,
-        is_live: Boolean(info.is_live),
-        availability: info.availability ?? null,
-        webpage_url: info.webpage_url ?? url
-      };
+      infoCache.set(videoId, { at: Date.now(), data });
+      return data;
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }

@@ -36,14 +36,26 @@ export function buildServer(options = {}) {
   app.register(rateLimit, { max: config.rateLimitMax, timeWindow: config.rateLimitWindow });
 
   // Seul endpoint public : health check Railway / monitoring.
-  app.get('/health', async () => ({
-    success: true,
-    service: 'mzouti-media',
-    status: 'alive',
-    version: '0.3.1',
-    mode: 'internal-backend',
-    active_platforms: platforms.filter((platform) => platform.enabled).map((platform) => platform.id)
-  }));
+  app.get('/health', async () => {
+    // Statut du provider PO Token bgutil (localhost uniquement, aucun secret).
+    let potProvider = 'unknown';
+    try {
+      const base = (process.env.YT_DLP_POT_PROVIDER_URL || 'http://127.0.0.1:4416').replace(/\/+$/, '');
+      const res = await fetch(`${base}/ping`, { signal: AbortSignal.timeout(2000) });
+      potProvider = res.ok ? 'up' : 'down';
+    } catch {
+      potProvider = 'down';
+    }
+    return {
+      success: true,
+      service: 'mzouti-media',
+      status: 'alive',
+      version: '0.3.1',
+      mode: 'internal-backend',
+      pot_provider: potProvider,
+      active_platforms: platforms.filter((platform) => platform.enabled).map((platform) => platform.id)
+    };
+  });
 
   const authGuard = requireInternalAuth(internalApiKey);
 
