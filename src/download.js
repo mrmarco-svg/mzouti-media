@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { extractYouTubeVideoId, YouTubeInputError } from './youtube.js';
@@ -120,25 +120,56 @@ export function createDownloadEngine(options = {}) {
     maxBytes: options.maxBytes ?? Number(process.env.MEDIA_MAX_BYTES || 200 * 1024 * 1024),
     maxConcurrency: options.maxConcurrency ?? Number(process.env.MEDIA_MAX_CONCURRENCY || 2),
     maxDurationSeconds: options.maxDurationSeconds ?? Number(process.env.MEDIA_MAX_DURATION_SECONDS || 3600),
-    tmpRoot: options.tmpRoot ?? process.env.MEDIA_TMP_DIR ?? os.tmpdir()
+    tmpRoot: options.tmpRoot ?? process.env.MEDIA_TMP_DIR ?? os.tmpdir(),
+    // Cookies YouTube optionnels (fichier Netscape exporté d'un compte dédié).
+    // Absent par défaut : le PO Token provider bgutil (Dockerfile) suffit
+    // dans la plupart des cas. Ne jamais commiter ce fichier.
+    cookiesFile: options.cookiesFile ?? process.env.YOUTUBE_COOKIES_FILE ?? ''
   };
   let active = 0;
 
-  // Clients lecteur essayés dans l'ordre. Le client « web » est volontairement
-  // absent : sur les IP de datacenter, YouTube ne renvoie alors aucun format
-  // (« Requested format is not available »). Le client par défaut suffit dans
-  // la plupart des cas ; « android » et « tv_embedded » servent de repli.
-  const PLAYER_CLIENTS = [null, 'android', 'tv_embedded'];
+  // Stratégies de clients lecteur essayées dans l'ordre (recherche 2025-2026 :
+  // rotation multi-clients + PO Token bgutil). Chaque stratégie est une liste
+  // de clients passée en une seule fois à yt-dlp, qui choisit le premier
+  // capable de fournir des formats.
+  const PLAYER_STRATEGIES = [
+    'web,android_vr,tv_downgraded',
+    'android_vr,tv_downgraded',
+    'tv,web_embedded',
+    null
+  ];
 
   function clientArgs(client) {
     return client ? ['--extractor-args', `youtube:player_client=${client}`] : [];
   }
 
+  async function cookiesArgs() {
+    const file = config.cookiesFile;
+    if (!file) return [];
+    try {
+      await access(file);
+      return ['--cookies', file];
+    } catch {
+      return [];
+    }
+  }
+
+  // Arguments communs anti-blocage : IPv4 forcé (les plages IPv6 datacenter
+  // sont plus souvent contestées), runtime JS Node, composants EJS distants
+  // (requis par le provider PO Token récent) et cookies si configurés.
+  async function baseArgs() {
+    return [
+      '-4', '--no-playlist', '--no-warnings', '--restrict-filenames',
+      '--js-runtimes', 'node', '--remote-components', 'ejs:github',
+      ...(await cookiesArgs())
+    ];
+  }
+
   async function runWithFallback(buildArgs, timeoutMs, cwd) {
     let lastError;
-    for (const client of PLAYER_CLIENTS) {
+    for (const client of PLAYER_STRATEGIES) {
       try {
-        return await runProcess(config.ytDlpBin, buildArgs(client), { timeoutMs, cwd });
+        return await runProcess(config.ytDlpBin, await buildArgs(client), { timeoutMs, cwd });
       } catch (error) {
         lastError = error;
         // Seuls les échecs de traitement méritent un autre client lecteur.
@@ -159,9 +190,9 @@ export function createDownloadEngine(options = {}) {
       // le fichier produit est donc retrouvé par scan du répertoire.
       const infoTemplate = path.join(dir, 'info');
       await runWithFallback(
-        (client) => [
-          '--no-playlist', '--no-warnings', '--no-cookies', '--skip-download',
-          ...clientArgs(client), '--js-runtimes', 'node',
+        async (client) => [
+          ...(await baseArgs()), '--skip-download',
+          ...clientArgs(client),
           '--write-info-json', '--no-simulate', '-o', infoTemplate,
           '--match-filter', `duration <= ${config.maxDurationSeconds}`,
           '--', url
@@ -215,7 +246,6 @@ export function createDownloadEngine(options = {}) {
       dir = await mkdtemp(path.join(config.tmpRoot, 'mzouti-media-'));
       const outputTemplate = path.join(dir, 'media.%(ext)s');
       const common = [
-        '--no-playlist', '--no-warnings', '--no-cookies', '--restrict-filenames',
         '--max-filesize', String(config.maxBytes)
       ];
       let args;
@@ -229,7 +259,7 @@ export function createDownloadEngine(options = {}) {
       } else {
         args = [
           ...common,
-          '-f', 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]',
+          '-f', 'bestvideo*[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo*[height<=1080]+bestaudio/best[height<=1080][ext=mp4]/best[height<=1080]/best',
           '--merge-output-format', 'mp4',
           '--ffmpeg-location', config.ffmpegBin,
           '--match-filter', `duration <= ${config.maxDurationSeconds}`,
@@ -237,7 +267,7 @@ export function createDownloadEngine(options = {}) {
         ];
       }
       await runWithFallback(
-        (client) => [...args.slice(0, 3), ...clientArgs(client), '--js-runtimes', 'node', ...args.slice(3)],
+        async (client) => [...(await baseArgs()), ...clientArgs(client), ...args],
         config.timeoutMs,
         dir
       );
